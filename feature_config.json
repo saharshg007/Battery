@@ -1,0 +1,1 @@
+{"feature_cols": ["current_capacity", "capacity_slope", "current_R", "R_slope"], "window": 5, "checkpoint_step": 3, "eol_threshold_frac": 0.75}
