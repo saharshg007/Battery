@@ -40,3 +40,18 @@ def extract_features(trend_upto, window=5):
         'current_R': recent['R_apparent'].iloc[-1],
         'R_slope': np.polyfit(recent['cycle_number'], recent['R_apparent'], 1)[0],
     }
+
+def classify_cycle(cycle_df, min_rows=20, min_duration_sec=60):
+    """Heuristically identify whether a raw cycle file is a real discharge cycle."""
+    if len(cycle_df) < min_rows:
+        return 'skipped_too_short'
+    duration = cycle_df['Time'].max() - cycle_df['Time'].min()
+    if duration < min_duration_sec:
+        return 'skipped_too_short'
+    median_current = cycle_df['Current_measured'].median()
+    if median_current < -0.05:
+        return 'discharge'
+    elif median_current > 0.05:
+        return 'skipped_charge_cycle'
+    else:
+        return 'skipped_unclear'

@@ -1,0 +1,141 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import joblib
+import json
+import matplotlib.pyplot as plt
+
+from features import compute_capacity, compute_resistance_proxy, classify_cycle
+
+st.set_page_config(page_title="Battery RUL Predictor", layout="wide")
+
+@st.cache_resource
+def load_model_and_config():
+    model = joblib.load('rul_model.joblib')
+    with open('feature_config.json') as f:
+        config = json.load(f)
+    return model, config
+
+model, config = load_model_and_config()
+
+st.title("🔋 Battery Remaining Useful Life Predictor")
+st.write(
+    "Upload raw charge/discharge cycle CSVs (columns: Voltage_measured, "
+    "Current_measured, Temperature_measured, Time) to estimate how many "
+    "cycles this battery has left before failure."
+)
+
+uploaded_files = st.file_uploader(
+    "Upload cycle CSV files, in chronological order (oldest cycle first)",
+    type="csv",
+    accept_multiple_files=True
+)
+
+if uploaded_files:
+    uploaded_files = sorted(uploaded_files, key=lambda f: f.name)
+
+    rows = []
+    skipped = []
+    for f in uploaded_files:
+        cycle_df = pd.read_csv(f)
+        kind = classify_cycle(cycle_df)
+        if kind == 'discharge':
+            rows.append({
+                'filename': f.name,
+                'capacity': compute_capacity(cycle_df),
+                'R_apparent': compute_resistance_proxy(cycle_df),
+            })
+        else:
+            skipped.append((f.name, kind))
+
+    if skipped:
+        st.warning(
+            f"Skipped {len(skipped)} file(s) that weren't discharge cycles "
+            f"(charge or impedance tests): " + ", ".join(f"{name} ({kind.replace('skipped_', '')})" for name, kind in skipped)
+        )
+
+    if len(rows) < 6:
+        st.error(f"Only {len(rows)} valid discharge cycles found — need at least 6 for a prediction. Upload more cycle files.")
+    else:
+        trend = pd.DataFrame(rows).reset_index(drop=True)
+        trend.insert(0, 'cycle_number', range(1, len(trend)+1))
+
+        st.subheader("Per-cycle data (discharge cycles only)")
+        st.dataframe(trend)
+        st.subheader("Remaining Useful Life Prediction")
+
+        window = config['window']
+        feature_cols = config['feature_cols']
+
+        if len(trend) < window:
+            st.warning(f"Need at least {window} discharge cycles for a prediction (have {len(trend)}). Upload more.")
+        else:
+            recent = trend.tail(window)
+            features = {
+                'current_capacity': recent['capacity'].iloc[-1],
+                'capacity_slope': np.polyfit(recent['cycle_number'], recent['capacity'], 1)[0],
+                'current_R': recent['R_apparent'].iloc[-1],
+                'R_slope': np.polyfit(recent['cycle_number'], recent['R_apparent'], 1)[0],
+            }
+            X_live = pd.DataFrame([features])[feature_cols]
+            rul_estimate = int(model.predict(X_live)[0])
+
+            # rough uncertainty band: fixed +/- from Day 1's held-out MAE (~29 cycles)
+            mae_cycles = 29
+            confidence_interval = (max(0, rul_estimate - mae_cycles), rul_estimate + mae_cycles)
+
+            # key driver: which feature contributes most, scaled by its typical variability
+            contributions = {
+                name: model.coef_[i] * trend[ 'capacity' if 'capacity' in name else 'R_apparent'].std()
+                for i, name in enumerate(feature_cols)
+            }
+            key_driver = max(contributions, key=lambda k: abs(contributions[k]))
+
+            if rul_estimate < 20:
+                severity = "critical"
+            elif rul_estimate < 60:
+                severity = "elevated"
+            else:
+                severity = "normal"
+
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Estimated Cycles Remaining", rul_estimate)
+            col2.metric("Confidence Interval", f"{confidence_interval[0]}–{confidence_interval[1]}")
+            col3.metric("Severity", severity.capitalize())
+
+            st.subheader("Degradation Trend")
+            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
+            ax1.plot(trend['cycle_number'], trend['capacity'], marker='o')
+            ax1.set_title('Capacity Trend')
+            ax1.set_xlabel('Cycle'); ax1.set_ylabel('Capacity (Ah)')
+
+            ax2.plot(trend['cycle_number'], trend['R_apparent'], marker='o', color='orange')
+            ax2.set_title('Resistance Trend')
+            ax2.set_xlabel('Cycle'); ax2.set_ylabel('R_apparent (Ω)')
+            st.pyplot(fig)
+            st.subheader("AI-Generated Explanation")
+
+        if st.button("Explain My Battery Health"):
+            import google.generativeai as genai
+
+            genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
+            gemini_model = genai.GenerativeModel("gemini-2.0-flash-lite")
+
+            prompt = f"""You are a battery health assistant. A battery has these characteristics:
+- Estimated remaining useful life: {rul_estimate} cycles
+- Confidence interval: {confidence_interval[0]}-{confidence_interval[1]} cycles
+- Key driver of degradation: {key_driver}
+- Severity flag: {severity}
+
+Write:
+1. A 3-4 sentence plain-English explanation of what this means and what's driving it.
+2. One concrete, personalized recommendation for slowing further degradation.
+3. A one-line caveat that this is a model-based estimate, not a guarantee.
+
+Keep it concise and non-technical."""
+
+            with st.spinner("Generating explanation..."):
+                response = gemini_model.generate_content(prompt)
+                st.write(response.text)
+else:
+    st.info("Upload cycle CSV files — the app will automatically detect and use only the discharge cycles.")
