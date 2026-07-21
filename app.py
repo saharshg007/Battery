@@ -119,7 +119,7 @@ if uploaded_files:
             import google.generativeai as genai
 
             genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
-            gemini_model = genai.GenerativeModel("gemini-2.0-flash-lite")
+            gemini_model = genai.GenerativeModel("gemini-3.5-flash-lite")
 
             prompt = f"""You are a battery health assistant. A battery has these characteristics:
 - Estimated remaining useful life: {rul_estimate} cycles
