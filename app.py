@@ -4,6 +4,7 @@ import numpy as np
 import joblib
 import json
 import matplotlib.pyplot as plt
+import matplotlib.patches as patches
 
 from features import compute_capacity, compute_resistance_proxy, classify_cycle
 
@@ -103,17 +104,53 @@ if uploaded_files:
             col2.metric("Confidence Interval", f"{confidence_interval[0]}–{confidence_interval[1]}")
             col3.metric("Severity", severity.capitalize())
 
-            st.subheader("Degradation Trend")
-            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
-            ax1.plot(trend['cycle_number'], trend['capacity'], marker='o')
-            ax1.set_title('Capacity Trend')
-            ax1.set_xlabel('Cycle'); ax1.set_ylabel('Capacity (Ah)')
 
-            ax2.plot(trend['cycle_number'], trend['R_apparent'], marker='o', color='orange')
-            ax2.set_title('Resistance Trend')
-            ax2.set_xlabel('Cycle'); ax2.set_ylabel('R_apparent (Ω)')
-            st.pyplot(fig)
-            st.subheader("AI-Generated Explanation")
+        # small safety floor: don't let a very degraded battery predict a negative RUL
+        rul_estimate = max(rul_estimate, 1)
+
+        threshold_frac = config.get('eol_threshold_frac', 0.75)
+        baseline_cap = trend['capacity'].iloc[:window].max()   # robust baseline, same fix as your notebook
+        threshold = threshold_frac * baseline_cap
+
+        last_cycle = trend['cycle_number'].iloc[-1]
+        last_capacity = trend['capacity'].iloc[-1]
+
+        forecast_cycle = last_cycle + rul_estimate
+        lower_cycle = last_cycle + confidence_interval[0]
+        upper_cycle = last_cycle + confidence_interval[1]
+
+        st.subheader("Capacity Trend, Forecast, and Failure Threshold")
+        fig, ax = plt.subplots(figsize=(9, 5))
+
+        # observed trend
+        ax.plot(trend['cycle_number'], trend['capacity'], marker='o', color='steelblue', label='Observed capacity')
+
+        # threshold line
+        ax.axhline(threshold, color='red', linestyle='--', label=f'Failure threshold ({threshold:.2f} Ah)')
+
+        # confidence band: wedge from the last real point out to the CI range at the threshold
+        band = patches.Polygon(
+            [[last_cycle, last_capacity], [lower_cycle, threshold], [upper_cycle, threshold]],
+            closed=True, color='orange', alpha=0.2, label='Confidence interval'
+        )
+        ax.add_patch(band)
+
+        # forecast line: central RUL estimate, straight line from last point to predicted failure
+        ax.plot([last_cycle, forecast_cycle], [last_capacity, threshold],
+                linestyle='--', color='darkorange', label='Forecast to failure')
+
+        ax.set_xlabel('Cycle number')
+        ax.set_ylabel('Capacity (Ah)')
+        ax.set_xlim(left=0, right=upper_cycle * 1.05)
+        ax.legend(loc='upper right')
+        st.pyplot(fig)
+
+        st.caption("Secondary: Resistance Trend")
+        fig2, ax2 = plt.subplots(figsize=(9, 3))
+        ax2.plot(trend['cycle_number'], trend['R_apparent'], marker='o', color='orange')
+        ax2.set_xlabel('Cycle'); ax2.set_ylabel('R_apparent (Ω)')
+        st.pyplot(fig2)
+        st.subheader("AI-Generated Explanation")
 
         if st.button("Explain My Battery Health"):
             import google.generativeai as genai
