@@ -145,13 +145,28 @@ if uploaded_files:
         ax.legend(loc='upper right')
         st.pyplot(fig)
 
-        st.caption("Secondary: Resistance Trend")
-        fig2, ax2 = plt.subplots(figsize=(9, 3))
-        ax2.plot(trend['cycle_number'], trend['R_apparent'], marker='o', color='orange')
-        ax2.set_xlabel('Cycle'); ax2.set_ylabel('R_apparent (Ω)')
-        st.pyplot(fig2)
-        st.subheader("AI-Generated Explanation")
+        st.subheader("Resistance Trend and Forecast")
 
+        last_R = trend['R_apparent'].iloc[-1]
+        R_slope = features['R_slope']   # already computed earlier for the model input
+        forecast_R = last_R + R_slope * rul_estimate
+
+        fig2, ax2 = plt.subplots(figsize=(9, 4))
+        ax2.plot(trend['cycle_number'], trend['R_apparent'], marker='o', color='darkorange', label='Observed resistance')
+        ax2.plot([last_cycle, forecast_cycle], [last_R, forecast_R],
+                 linestyle='--', color='firebrick', label='Forecast resistance')
+        ax2.axvline(forecast_cycle, color='gray', linestyle=':', label=f'Predicted failure (cycle {forecast_cycle})')
+
+        ax2.set_xlabel('Cycle number')
+        ax2.set_ylabel('R_apparent (Ω)')
+        ax2.set_xlim(left=0, right=upper_cycle * 1.05)
+        ax2.legend(loc='upper left')
+        st.pyplot(fig2)
+
+        if key_driver == 'current_R':
+            st.caption("⚠️ Rising internal resistance is currently the strongest signal driving this RUL prediction.")
+
+        st.subheader("AI-Generated Explanation")
         if st.button("Explain My Battery Health"):
             import google.generativeai as genai
 
