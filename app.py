@@ -20,6 +20,13 @@ def load_model_and_config():
 
 model, config = load_model_and_config()
 
+if 'uploader_key' not in st.session_state:
+    st.session_state.uploader_key = 0
+
+if st.button("🗑️ Clear all files"):
+    st.session_state.uploader_key += 1
+    st.rerun()
+
 st.title("🔋 Battery Remaining Useful Life Predictor")
 st.write(
     "Upload raw charge/discharge cycle CSVs (columns: Voltage_measured, "
@@ -30,7 +37,8 @@ st.write(
 uploaded_files = st.file_uploader(
     "Upload cycle CSV files, in chronological order (oldest cycle first)",
     type="csv",
-    accept_multiple_files=True
+    accept_multiple_files=True,
+    key=f"uploader_{st.session_state.uploader_key}"
 )
 
 if uploaded_files:
