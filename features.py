@@ -1,6 +1,5 @@
 import numpy as np
-import pandas as pd
-
+import pandas as pd 
 def compute_capacity(cycle_df):
     cycle_df = cycle_df.sort_values('Time').reset_index(drop=True)
     t = cycle_df['Time'].values
@@ -43,6 +42,10 @@ def extract_features(trend_upto, window=5):
 
 def classify_cycle(cycle_df, min_rows=20, min_duration_sec=60):
     """Heuristically identify whether a raw cycle file is a real discharge cycle."""
+    required_cols = {'Time', 'Current_measured', 'Voltage_measured'}
+    if not required_cols.issubset(cycle_df.columns):
+        return 'skipped_impedance_or_unknown'
+
     if len(cycle_df) < min_rows:
         return 'skipped_too_short'
     duration = cycle_df['Time'].max() - cycle_df['Time'].min()
